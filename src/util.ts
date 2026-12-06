@@ -3,7 +3,7 @@ import {
     PAPER_REVIEWS,
     PROJECT_PAPERS,
     PROJECT_PROJECT_PAPERS,
-    PROJECTS,
+    projectPaperKey,
     REVIEWS,
     ServerProjectPaper,
     ServerUser,
@@ -12,10 +12,15 @@ import {
 } from "./model";
 import { User } from "./grpc-gen/user";
 import { ServerMethodDefinition } from "@grpc/grpc-js/build/src/make-client";
-import { PaperDecision, Project_Paper, ReviewDecisionMatrix_Pattern } from "./grpc-gen/project";
-import { ReviewDecision } from "./grpc-gen/review";
+import {
+    PaperDecision,
+    Project_Paper,
+    ProjectPaperRequest,
+    ReviewDecisionMatrix,
+    ReviewDecisionMatrix_Pattern,
+} from "./grpc-gen/project";
+import { Review, ReviewDecision } from "./grpc-gen/review";
 import * as cookie from "cookie";
-import { Id } from "./grpc-gen/base";
 import { FieldMask } from "./grpc-gen/google/protobuf/field_mask";
 import { applyFieldMask, WithFieldMask } from "protobuf-fieldmask";
 import { Paper } from "./grpc-gen/paper";
@@ -152,10 +157,36 @@ export function getNextId<T extends Map<string, V>, V>(objs: T): string {
  * @return the new project paper with an added 'reviews' array populated from the associated reviews
  */
 export function addProjectPaperReviews(paper: ServerProjectPaper): Project_Paper {
+    const { id, ...projectPaper } = paper;
     return {
-        ...paper,
-        reviews: PAPER_REVIEWS.get(paper.id)!.map((reviewId) => REVIEWS.get(reviewId)!),
+        ...projectPaper,
+        reviews: PAPER_REVIEWS.get(id)!.map((reviewId) => REVIEWS.get(reviewId)!),
     };
+}
+
+/**
+ * Determines the decision of a project paper from its reviews, like the backend does: once the paper has as
+ * many reviews as the decision matrix requires, the pattern that matches the review decisions decides it.
+ *
+ * @param reviews the reviews of the project paper
+ * @param decisionMatrix the decision matrix of the project
+ * @return `UNREVIEWED` without reviews, the decision of the matching pattern, otherwise `IN_REVIEW`
+ */
+export function decidePaper(
+    reviews: Review[],
+    decisionMatrix: ReviewDecisionMatrix | undefined,
+): PaperDecision {
+    if (reviews.length === 0) return PaperDecision.UNREVIEWED;
+    if (decisionMatrix === undefined || reviews.length < decisionMatrix.numberOfReviewers) {
+        return PaperDecision.IN_REVIEW;
+    }
+
+    const countOf = (decision: ReviewDecision) =>
+        reviews.filter((review) => review.decision === decision).length;
+    const pattern = decisionMatrix.patterns.find((pattern) =>
+        pattern.entries.every((entry) => BigInt(countOf(entry.reviewDecision)) === entry.count),
+    );
+    return pattern?.decision ?? PaperDecision.IN_REVIEW;
 }
 
 /**
@@ -237,23 +268,22 @@ interface PaperInProjectResult {
 }
 
 /**
- * Searches for the project paper with the given global id, its according projectId and its project papers.
+ * Searches for the project paper with the given project id and paper id, and the papers of its project.
  *
- * @param paperId the global id of the project paper
+ * @param request the project id and the paper id of the project paper
  * @returns PaperInProjectResult
  */
-export function getProjectPaperData(paperId: Id): PaperInProjectResult | undefined {
-    for (const project of PROJECTS.values()) {
-        const projectId = project.id;
-        const projectPapers = PROJECT_PROJECT_PAPERS.get(projectId)!
-            .map((ppp) => PROJECT_PAPERS.get(ppp)!)
-            .map(addProjectPaperReviews);
-        const projectPaper = projectPapers.find((pp) => pp.id === paperId.id);
-        if (projectPaper) {
-            return { projectId, projectPaper, projectPapers };
-        }
-    }
-    return undefined;
+export function getProjectPaperData({
+    projectId,
+    paperId,
+}: ProjectPaperRequest): PaperInProjectResult | undefined {
+    const serverProjectPaper = PROJECT_PAPERS.get(projectPaperKey(projectId, paperId));
+    if (!serverProjectPaper) return undefined;
+
+    const projectPapers = PROJECT_PROJECT_PAPERS.get(projectId)!
+        .map((ppp) => PROJECT_PAPERS.get(ppp)!)
+        .map(addProjectPaperReviews);
+    return { projectId, projectPaper: addProjectPaperReviews(serverProjectPaper), projectPapers };
 }
 
 /**

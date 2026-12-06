@@ -1,15 +1,13 @@
 import { sendUnaryData, ServerUnaryCall, status } from "@grpc/grpc-js";
 import { AvailableFetchers } from "./grpc-gen/fetcher";
 import { ISnowballR } from "./grpc-gen/main.grpc-server";
-import { Blob, BoolValue, Email, Id, Nothing } from "./grpc-gen/base";
+import { BoolValue, Email, Id, Nothing } from "./grpc-gen/base";
 import {
     AuthenticationStatus,
     AuthenticationStatusResponse,
     LoginRequest,
     PasswordChangeRequest,
-    PasswordResetRequest,
     RegisterRequest,
-    RequestPasswordResetRequest,
     VerifyEmailRequest,
 } from "./grpc-gen/authentication";
 import { User, User_List, User_Update, UserRole, UserStatus } from "./grpc-gen/user";
@@ -34,13 +32,13 @@ import {
     Project_Paper_Get,
     Project_Paper_List,
     Project_Paper_SearchQuery,
-    Project_Paper_Update,
     Project_Update,
+    ProjectPaperRequest,
     ProjectStatus,
     SnowballingType,
 } from "./grpc-gen/project";
 import { UserSettings, UserSettings_Update } from "./grpc-gen/user_settings";
-import { Paper, Paper_List, Paper_PdfUpdate, Paper_Update } from "./grpc-gen/paper";
+import { Paper, Paper_List, Paper_Update } from "./grpc-gen/paper";
 import { AvailableExportFormatsResponse, ExportRequest, ExportResponse } from "./grpc-gen/export";
 import {
     Criterion,
@@ -48,19 +46,19 @@ import {
     Criterion_List,
     Criterion_Update,
 } from "./grpc-gen/criterion";
-import { Review, Review_Create, Review_List, Review_Update } from "./grpc-gen/review";
+import { Review, Review_Create } from "./grpc-gen/review";
 import {
     AVAILABLE_FETCHERS,
     CRITERIA,
     INVITATIONS,
     MEMBERS,
-    PAPER_PDFS,
     PAPER_REVIEWS,
     PAPERS,
     PROJECT_CRITERIA,
     PROJECT_INFORMATION,
     PROJECT_PAPERS,
     PROJECT_PROJECT_PAPERS,
+    projectPaperKey,
     PROJECTS,
     READING_LISTS,
     REVIEWS,
@@ -73,6 +71,7 @@ import {
 import {
     addProjectPaperReviews,
     anythingUndefined,
+    decidePaper,
     findFirst,
     generateFetcherPapers,
     generateUpdateObject,
@@ -221,24 +220,6 @@ export const snowballRService: ISnowballR = {
         call.sendMetadata(makeResponseAuthMetadata(tokenPair));
         callback(null, {});
     },
-    requestPasswordReset: function (
-        call: ServerUnaryCall<RequestPasswordResetRequest, Nothing>,
-        callback: sendUnaryData<Nothing>,
-    ): void {
-        const { email } = call.request;
-        if (USERS.has(email)) {
-            USERS.get(email)!.password = "reset";
-        }
-        callback(null, {});
-    },
-    resetPassword: function (
-        _: ServerUnaryCall<PasswordResetRequest, Nothing>,
-        callback: sendUnaryData<Nothing>,
-    ): void {
-        callback({
-            code: status.UNIMPLEMENTED,
-        });
-    },
     changePassword: function (
         call: ServerUnaryCall<PasswordChangeRequest, Nothing>,
         callback: sendUnaryData<Nothing>,
@@ -348,39 +329,6 @@ export const snowballRService: ISnowballR = {
 
         USERS.get(id)!.status = UserStatus.DELETED;
         callback(null, {});
-    },
-    softUndeleteUser: function (
-        call: ServerUnaryCall<Id, Nothing>,
-        callback: sendUnaryData<Nothing>,
-    ): void {
-        const { id } = call.request;
-
-        if (!USERS.has(id)) {
-            callback({
-                code: status.NOT_FOUND,
-                message: "User with given id was not found",
-            });
-            return;
-        }
-
-        USERS.get(id)!.status = UserStatus.ACTIVE;
-        callback(null, {});
-    },
-    getAllPapersToReview: function (
-        call: ServerUnaryCall<Nothing, Project_Paper_List>,
-        callback: sendUnaryData<Project_Paper_List>,
-    ): void {
-        const { id: userId } = getAuthenticated(call.metadata)!;
-        callback(null, {
-            projectPapers: Array.from(PROJECT_PAPERS.values())
-                .map(addProjectPaperReviews)
-                .filter(
-                    (pp) =>
-                        (pp.decision == PaperDecision.UNREVIEWED ||
-                            pp.decision == PaperDecision.IN_REVIEW) &&
-                        pp.reviews.every((r) => r.userId != userId),
-                ),
-        });
     },
     getPapersToReviewForProject: function (
         call: ServerUnaryCall<Id, Project_Paper_List>,
@@ -694,16 +642,6 @@ export const snowballRService: ISnowballR = {
             projects: Array.from(PROJECTS.values()).filter((p) => p.status == ProjectStatus.ACTIVE),
         });
     },
-    getAllDeletedProjects: function (
-        _: ServerUnaryCall<Nothing, Project_List>,
-        callback: sendUnaryData<Project_List>,
-    ): void {
-        callback(null, {
-            projects: Array.from(PROJECTS.values()).filter(
-                (p) => p.status == ProjectStatus.DELETED,
-            ),
-        });
-    },
     getAllDeletedProjectsForUser: function (
         call: ServerUnaryCall<Id, Project_List>,
         callback: sendUnaryData<Project_List>,
@@ -714,16 +652,6 @@ export const snowballRService: ISnowballR = {
                 (p) =>
                     p.status == ProjectStatus.DELETED &&
                     MEMBERS.get(p.id)!.some((m) => m.user?.id == id),
-            ),
-        });
-    },
-    getAllArchivedProjects: function (
-        _: ServerUnaryCall<Nothing, Project_List>,
-        callback: sendUnaryData<Project_List>,
-    ): void {
-        callback(null, {
-            projects: Array.from(PROJECTS.values()).filter(
-                (p) => p.status == ProjectStatus.ARCHIVED,
             ),
         });
     },
@@ -886,23 +814,6 @@ export const snowballRService: ISnowballR = {
         PROJECTS.get(id)!.status = ProjectStatus.DELETED;
         callback(null, {});
     },
-    softUndeleteProject: function (
-        call: ServerUnaryCall<Id, Nothing>,
-        callback: sendUnaryData<Nothing>,
-    ): void {
-        const { id } = call.request;
-
-        if (!PROJECTS.has(id)) {
-            callback({
-                code: status.NOT_FOUND,
-                message: "Project with the given id was not found",
-            });
-            return;
-        }
-
-        PROJECTS.get(id)!.status = ProjectStatus.ACTIVE;
-        callback(null, {});
-    },
     getCriterionById: function (
         call: ServerUnaryCall<Id, Criterion>,
         callback: sendUnaryData<Criterion>,
@@ -1010,19 +921,20 @@ export const snowballRService: ISnowballR = {
         CRITERIA.delete(id);
         callback(null, {});
     },
-    getProjectPaperById: function (
-        call: ServerUnaryCall<Id, Project_Paper>,
+    getProjectPaper: function (
+        call: ServerUnaryCall<ProjectPaperRequest, Project_Paper>,
         callback: sendUnaryData<Project_Paper>,
     ): void {
-        const { id } = call.request;
-        if (!PROJECT_PAPERS.has(id)) {
+        const { projectId, paperId } = call.request;
+        const projectPaper = PROJECT_PAPERS.get(projectPaperKey(projectId, paperId));
+        if (!projectPaper) {
             callback({
                 code: status.NOT_FOUND,
-                message: "Project paper with the given id was not found",
+                message: "Project paper with the given project id and paper id was not found",
             });
             return;
         }
-        callback(null, addProjectPaperReviews(PROJECT_PAPERS.get(id)!));
+        callback(null, addProjectPaperReviews(projectPaper));
     },
     getAllProjectPapersForProject: function (
         call: ServerUnaryCall<Id, Project_Paper_List>,
@@ -1054,13 +966,19 @@ export const snowballRService: ISnowballR = {
             });
             return;
         }
-        const id = getNextId(PROJECT_PAPERS);
-        const project_paper: Project_Paper = {
+        const id = projectPaperKey(projectId, paperId);
+        if (PROJECT_PAPERS.has(id)) {
+            callback({
+                code: status.ALREADY_EXISTS,
+                message: "The paper already exists within the project",
+            });
+            return;
+        }
+        const project_paper: ServerProjectPaper = {
             id: id,
             localId: PROJECT_PROJECT_PAPERS.get(projectId)!.length.toString(),
             stage: stage,
             decision: PaperDecision.UNREVIEWED,
-            reviews: [],
             paper: PAPERS.get(paperId)!,
         };
         PROJECT_PAPERS.set(id, project_paper);
@@ -1078,66 +996,7 @@ export const snowballRService: ISnowballR = {
             project.maxStage = stage;
             PROJECTS.set(projectId, project);
         }
-        callback(null, project_paper);
-    },
-    updateProjectPaper: function (
-        call: ServerUnaryCall<Project_Paper_Update, Project_Paper>,
-        callback: sendUnaryData<Project_Paper>,
-    ): void {
-        const { projectPaper, mask } = call.request;
-
-        if (projectPaper?.id == null) {
-            callback({
-                code: status.INVALID_ARGUMENT,
-                message: "Id must not be undefined",
-            });
-            return;
-        }
-
-        if (!PROJECT_PAPERS.has(projectPaper.id)) {
-            callback({
-                code: status.NOT_FOUND,
-                message: "Project paper with the given id was not found",
-            });
-            return;
-        }
-
-        const currentProjectPaper = PROJECT_PAPERS.get(projectPaper.id)!;
-        const updatedProjectPaper = generateUpdateObject(projectPaper, mask, "project_paper");
-
-        if (anythingUndefined(updatedProjectPaper)) {
-            callback({
-                code: status.INVALID_ARGUMENT,
-                message: "A provided field specified by the field mask was undefined",
-            });
-            return;
-        }
-
-        // Reviews are stored separately, so the stored project paper has no `reviews` field, which
-        // `mergePartial` requires. Merge into a full copy and store the result without the reviews.
-        const mergedProjectPaper: Project_Paper = { ...currentProjectPaper, reviews: [] };
-        Project_Paper.mergePartial(
-            mergedProjectPaper,
-            updatedProjectPaper as PartialMessage<Project_Paper>,
-        );
-        const serverProjectPaper: Partial<Project_Paper> = mergedProjectPaper;
-        delete serverProjectPaper.reviews;
-        PROJECT_PAPERS.set(projectPaper.id, serverProjectPaper as ServerProjectPaper);
-
-        callback(null, addProjectPaperReviews(PROJECT_PAPERS.get(projectPaper.id)!));
-    },
-    removePaperFromProject: function (
-        call: ServerUnaryCall<Id, Nothing>,
-        callback: sendUnaryData<Nothing>,
-    ): void {
-        const { id } = call.request;
-        for (const [projectId, ppp] of PROJECT_PROJECT_PAPERS) {
-            PROJECT_PROJECT_PAPERS.set(
-                projectId,
-                ppp.filter((p) => p != id),
-            );
-        }
-        callback(null, {});
+        callback(null, addProjectPaperReviews(project_paper));
     },
     getReviewById: function (
         call: ServerUnaryCall<Id, Review>,
@@ -1153,32 +1012,18 @@ export const snowballRService: ISnowballR = {
         }
         callback(null, REVIEWS.get(id));
     },
-    getAllReviewsForProjectPaper: function (
-        call: ServerUnaryCall<Id, Review_List>,
-        callback: sendUnaryData<Review_List>,
-    ): void {
-        const { id } = call.request;
-        if (!PAPER_REVIEWS.has(id)) {
-            callback({
-                code: status.NOT_FOUND,
-                message: "Review with the given id was not found",
-            });
-            return;
-        }
-        callback(null, {
-            reviews: PAPER_REVIEWS.get(id)!.map((id) => REVIEWS.get(id)!),
-        });
-    },
     createReview: function (
         call: ServerUnaryCall<Review_Create, Review>,
         callback: sendUnaryData<Review>,
     ): void {
         const user = getAuthenticated(call.metadata)!;
-        const { projectPaperId, selectedCriteriaIds, decision } = call.request;
-        if (!PROJECT_PAPERS.has(projectPaperId)) {
+        const { projectId, paperId, selectedCriteriaIds, decision } = call.request;
+        const projectPaperId = projectPaperKey(projectId, paperId);
+        const projectPaper = PROJECT_PAPERS.get(projectPaperId);
+        if (!projectPaper) {
             callback({
                 code: status.NOT_FOUND,
-                message: "Project paper with the given id was not found",
+                message: "Project paper with the given project id and paper id was not found",
             });
             return;
         }
@@ -1192,59 +1037,11 @@ export const snowballRService: ISnowballR = {
         });
 
         PAPER_REVIEWS.get(projectPaperId)!.push(id);
+        projectPaper.decision = decidePaper(
+            PAPER_REVIEWS.get(projectPaperId)!.map((reviewId) => REVIEWS.get(reviewId)!),
+            PROJECTS.get(projectId)!.settings?.decisionMatrix,
+        );
         callback(null, REVIEWS.get(id));
-    },
-    updateReview: function (
-        call: ServerUnaryCall<Review_Update, Review>,
-        callback: sendUnaryData<Review>,
-    ): void {
-        const { review, mask } = call.request;
-
-        if (review?.id == null) {
-            callback({
-                code: status.INVALID_ARGUMENT,
-                message: "Id must not be undefined",
-            });
-            return;
-        }
-
-        if (!REVIEWS.has(review.id)) {
-            callback({
-                code: status.NOT_FOUND,
-                message: "Review with the given id was not found",
-            });
-            return;
-        }
-
-        const currentReview = REVIEWS.get(review.id)!;
-        const updatedReview = generateUpdateObject(review, mask, "review");
-
-        if (anythingUndefined(updatedReview)) {
-            callback({
-                code: status.INVALID_ARGUMENT,
-                message: "A provided field specified by the field mask was undefined",
-            });
-            return;
-        }
-
-        Review.mergePartial(currentReview, updatedReview as PartialMessage<Review>);
-        REVIEWS.set(review.id, currentReview);
-
-        callback(null, REVIEWS.get(review.id));
-    },
-    deleteReview: function (
-        call: ServerUnaryCall<Id, Nothing>,
-        callback: sendUnaryData<Nothing>,
-    ): void {
-        const { id } = call.request;
-        for (const [projectPaperId, reviews] of PAPER_REVIEWS) {
-            PAPER_REVIEWS.set(
-                projectPaperId,
-                reviews.filter((c) => c != id),
-            );
-        }
-        REVIEWS.delete(id);
-        callback(null, {});
     },
     getPaperById: function (
         call: ServerUnaryCall<Id, Paper>,
@@ -1270,7 +1067,6 @@ export const snowballRService: ISnowballR = {
             ...create,
             id: id,
         });
-        PAPER_PDFS.set(id, new Uint8Array());
         callback(null, PAPERS.get(id));
     },
     updatePaper: function (
@@ -1327,33 +1123,6 @@ export const snowballRService: ISnowballR = {
         callback(null, {
             papers: Array.from(PAPERS.values()),
         });
-    },
-    getPaperPdf: function (call: ServerUnaryCall<Id, Blob>, callback: sendUnaryData<Blob>): void {
-        const { id } = call.request;
-        if (!PAPER_PDFS.has(id)) {
-            callback({
-                code: status.NOT_FOUND,
-                message: "Paper with the given id was not found",
-            });
-            return;
-        }
-        callback(null, {
-            data: PAPER_PDFS.get(id)!,
-        });
-    },
-    setPaperPdf: function (
-        call: ServerUnaryCall<Paper_PdfUpdate, Nothing>,
-        callback: sendUnaryData<Nothing>,
-    ): void {
-        const { paperId, pdf } = call.request;
-        if (!PAPER_PDFS.has(paperId)) {
-            callback({
-                code: status.NOT_FOUND,
-                message: "Paper with the given id was not found",
-            });
-            return;
-        }
-        PAPER_PDFS.set(paperId, pdf?.data ?? new Uint8Array());
     },
     getProjectInformation: function (
         call: ServerUnaryCall<Project_Information_Get, Project_Information>,
@@ -1476,14 +1245,14 @@ export const snowballRService: ISnowballR = {
         });
     },
     getNextPaper: function (
-        call: ServerUnaryCall<Id, Project_Paper>,
+        call: ServerUnaryCall<ProjectPaperRequest, Project_Paper>,
         callback: sendUnaryData<Project_Paper>,
     ): void {
         const result = getProjectPaperData(call.request);
         if (!result) {
             callback({
                 code: status.NOT_FOUND,
-                message: "Paper with the given id was not found",
+                message: "Project paper with the given project id and paper id was not found",
             });
             return;
         }
@@ -1492,24 +1261,24 @@ export const snowballRService: ISnowballR = {
             (paper) => parseInt(paper.localId) == parseInt(projectPaper.localId) + 1,
         );
         if (nextPaper) {
-            callback(null, addProjectPaperReviews(nextPaper));
+            callback(null, nextPaper);
             return;
         }
         callback({
-            code: status.NOT_FOUND,
+            code: status.FAILED_PRECONDITION,
             message: "No next paper available.",
         });
         return;
     },
     getNextPaperToReview: function (
-        call: ServerUnaryCall<Id, Project_Paper>,
+        call: ServerUnaryCall<ProjectPaperRequest, Project_Paper>,
         callback: sendUnaryData<Project_Paper>,
     ): void {
         const result = getProjectPaperData(call.request);
         if (!result) {
             callback({
                 code: status.NOT_FOUND,
-                message: "No next paper available.",
+                message: "Project paper with the given project id and paper id was not found",
             });
             return;
         }
@@ -1528,13 +1297,13 @@ export const snowballRService: ISnowballR = {
             if (nextPapers.length > 0) {
                 // Sort by localId to ensure we get the smallest successor
                 nextPapers.sort((a, b) => parseInt(a.localId) - parseInt(b.localId));
-                callback(null, addProjectPaperReviews(nextPapers[0]));
+                callback(null, nextPapers[0]);
                 return;
             }
             // If no paper with a higher local id on the max stage exists, that needs a review
             if (stage == PROJECTS.get(projectId)!.maxStage && nextPapers.length == 0) {
                 callback({
-                    code: status.NOT_FOUND,
+                    code: status.FAILED_PRECONDITION,
                     message: "No next paper available.",
                 });
                 return;
@@ -1549,14 +1318,14 @@ export const snowballRService: ISnowballR = {
         return;
     },
     getPreviousPaper: function (
-        call: ServerUnaryCall<Id, Project_Paper>,
+        call: ServerUnaryCall<ProjectPaperRequest, Project_Paper>,
         callback: sendUnaryData<Project_Paper>,
     ): void {
         const result = getProjectPaperData(call.request);
         if (!result) {
             callback({
                 code: status.NOT_FOUND,
-                message: "Paper with the given id was not found",
+                message: "Project paper with the given project id and paper id was not found",
             });
             return;
         }
@@ -1565,11 +1334,11 @@ export const snowballRService: ISnowballR = {
             (paper) => parseInt(paper.localId) == parseInt(projectPaper.localId) - 1,
         );
         if (nextPaper) {
-            callback(null, addProjectPaperReviews(nextPaper));
+            callback(null, nextPaper);
             return;
         }
         callback({
-            code: status.NOT_FOUND,
+            code: status.FAILED_PRECONDITION,
             message: "No previous paper available.",
         });
         return;

@@ -22,7 +22,22 @@ export interface TokenPair {
 }
 
 export type ServerUser = User & { password: string } & TokenPair;
-export type ServerProjectPaper = Omit<Project_Paper, "reviews">;
+/**
+ * A project paper as the mock backend stores it: without its reviews, which are stored separately, but with
+ * an internal `id` (see `projectPaperKey`) that is never sent to clients.
+ */
+export type ServerProjectPaper = Omit<Project_Paper, "reviews"> & { id: string };
+
+/**
+ * The internal key of a project paper. The API identifies a project paper by its project ID and paper ID.
+ *
+ * @param projectId the id of the project
+ * @param paperId the id of the paper
+ * @return the key of the project paper in `PROJECT_PAPERS` and `PAPER_REVIEWS`
+ */
+export function projectPaperKey(projectId: string, paperId: string): string {
+    return `${projectId}/${paperId}`;
+}
 
 /* Maps storing all data of the mock backend and simulating a "database" */
 export let AVAILABLE_FETCHERS: FetcherInformation[] = [
@@ -81,8 +96,6 @@ export const CRITERIA: Map<string, Criterion> = new Map();
 export const REVIEWS: Map<string, Review> = new Map();
 // Project Paper id => Ids of reviews for this project paper
 export const PAPER_REVIEWS: Map<string, string[]> = new Map();
-// Paper Id => PDF Blob
-export const PAPER_PDFS: Map<string, Uint8Array> = new Map();
 // Project Id => Project Information
 export const PROJECT_INFORMATION: Map<string, Project_Information> = new Map();
 
@@ -136,19 +149,15 @@ function processExampleData(data: ExampleData) {
         // create a set of project papers
         getRandomItems(data.projectPapers ?? [], 25, 40)
             .filter((paper) => paper.stage <= project.maxStage)
-            .map((paper, index) => ({
-                ...paper,
-                id: `${project.id}-${paper.id}`,
-                localId: index.toString(),
-            }))
-            .forEach((paper: Project_Paper) => {
-                PROJECT_PAPERS.set(paper.id, paper);
-                PROJECT_PROJECT_PAPERS.get(project.id)?.push(paper.id);
+            .forEach(({ reviews, ...paper }, index) => {
+                const id = projectPaperKey(project.id, paper.paper!.id);
+                PROJECT_PAPERS.set(id, { ...paper, id, localId: index.toString() });
+                PROJECT_PROJECT_PAPERS.get(project.id)?.push(id);
 
                 // add paper reviews in separate PAPER_REVIEWS map
                 PAPER_REVIEWS.set(
-                    paper.id,
-                    paper.reviews.map((review) => review.id),
+                    id,
+                    reviews.map((review) => review.id),
                 );
             });
 
