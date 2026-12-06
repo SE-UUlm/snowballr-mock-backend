@@ -814,7 +814,7 @@ for (let i = 0; i < NUMBER_OF_REVIEWS; i++) {
 }
 
 const projectPapers: Project_Paper[] = [];
-for (const [index, paper] of papers.entries()) {
+for (const paper of papers) {
     const reviewsOfPaper = random() < 0.5 ? getRandomItems(reviews, 1, 3) : [];
 
     const acceptingReviews = reviewsOfPaper.filter(
@@ -835,7 +835,6 @@ for (const [index, paper] of papers.entries()) {
         decision = PaperDecision.DECLINED;
     }
     projectPapers.push({
-        id: `${index}`,
         localId: "0",
         paper: paper,
         stage: random() < 0.3 ? 0n : BigInt(Math.floor(random() * 2.5) + 1),

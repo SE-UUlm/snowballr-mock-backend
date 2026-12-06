@@ -10,7 +10,7 @@
         "watch": "nodemon src/main.ts",
         "format": "prettier --write .",
         "lint": "prettier --check . && eslint .",
-        "compile:proto": "mkdir -p dist && npx protoc --ts_out src/grpc-gen --ts_opt server_grpc1,generate_dependencies --proto_path api/proto/ --descriptor_set_out=dist/schema.ds --include_imports api/proto/main.proto"
+        "compile:proto": "mkdir -p dist && npx protoc --ts_out src/grpc-gen --ts_opt server_grpc1,generate_dependencies --proto_path api/api/grpc/proto/ --descriptor_set_out=dist/schema.ds --include_imports api/api/grpc/proto/main.proto"
     },
     "repository": {
         "type": "git",
