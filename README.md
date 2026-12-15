@@ -1,3 +1,8 @@
+This repository isn't used anymore. The frontend runs its development setup and E2E tests against the real
+[snowballr-backend](https://github.com/SE-UUlm/snowballr-backend) since
+[SE-UUlm/snowballr-frontend#844](https://github.com/SE-UUlm/snowballr-frontend/pull/844). The last image the
+frontend used is [`v82`](https://github.com/SE-UUlm/snowballr-mock-backend/pkgs/container/snowballr-mock-backend).
+
 <div align="center">
     <picture>
         <img alt="SnowballR Logo" src="images/snowballr-logo-with-text.png" width="700"/>
